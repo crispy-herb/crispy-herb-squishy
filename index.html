@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f8f8f8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>脆皮草本仔 · 抹茶捏捏乐</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M34 4C18 16 10 34 14 48c3 8 12 12 20 12s17-4 20-12C58 34 48 14 34 4z' fill='%235ea037'/%3E%3Cpath d='M33 14v38' stroke='%23a5d073' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preload" href="assets/fonts/zhuyuan-sub.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 3D 膨润软泥字效 SVG 光照滤镜（呼应圆润充气黏土字母质感，全平台矢量清晰） -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none;overflow:hidden" aria-hidden="true">
+    <defs>
+      <filter id="puff-clay" x="-25%" y="-35%" width="150%" height="170%" color-interpolation-filters="sRGB">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="2.1" result="blur" />
+        <feSpecularLighting in="blur" surfaceScale="3.8" specularConstant="0.72" specularExponent="18" lighting-color="#ffffff" result="spec">
+          <fePointLight x="-80" y="-140" z="155" />
+        </feSpecularLighting>
+        <feComposite in="spec" in2="SourceAlpha" operator="in" result="specMask" />
+        <feComponentTransfer in="specMask" result="specSoft">
+          <feFuncA type="linear" slope="0.58" />
+        </feComponentTransfer>
+        <feDiffuseLighting in="blur" surfaceScale="2.6" diffuseConstant="0.92" lighting-color="#fffdf8" result="diff">
+          <feDistantLight azimuth="235" elevation="52" />
+        </feDiffuseLighting>
+        <feBlend in="SourceGraphic" in2="diff" mode="multiply" result="shaded" />
+        <feComposite in="shaded" in2="SourceAlpha" operator="in" result="body" />
+        <feComposite in="specSoft" in2="body" operator="over" result="glossy" />
+        <feDropShadow dx="0" dy="3" stdDeviation="2.8" flood-color="#2a481a" flood-opacity="0.22" />
+      </filter>
+
+      <filter id="puff-clay-sm" x="-25%" y="-35%" width="150%" height="170%" color-interpolation-filters="sRGB">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="1.45" result="blur" />
+        <feSpecularLighting in="blur" surfaceScale="2.8" specularConstant="0.65" specularExponent="16" lighting-color="#ffffff" result="spec">
+          <fePointLight x="-60" y="-100" z="130" />
+        </feSpecularLighting>
+        <feComposite in="spec" in2="SourceAlpha" operator="in" result="specMask" />
+        <feComponentTransfer in="specMask" result="specSoft">
+          <feFuncA type="linear" slope="0.52" />
+        </feComponentTransfer>
+        <feDiffuseLighting in="blur" surfaceScale="2.0" diffuseConstant="0.94" lighting-color="#fffdf8" result="diff">
+          <feDistantLight azimuth="235" elevation="54" />
+        </feDiffuseLighting>
+        <feBlend in="SourceGraphic" in2="diff" mode="multiply" result="shaded" />
+        <feComposite in="shaded" in2="SourceAlpha" operator="in" result="body" />
+        <feComposite in="specSoft" in2="body" operator="over" result="glossy" />
+        <feDropShadow dx="0" dy="2" stdDeviation="1.8" flood-color="#2a481a" flood-opacity="0.18" />
+      </filter>
+    </defs>
+  </svg>
+
+  <main class="app" id="app" data-phase="idle">
+    <!-- 顶部极简控制栏 -->
+    <header class="top-bar">
+      <div class="mood-chip" id="mood-chip" aria-live="polite">
+        <span class="mood-dot" id="mood-dot" aria-hidden="true"></span>
+        <span id="mood-text">开心待捏</span>
+      </div>
+
+      <div class="icon-actions">
+        <button type="button" class="icon-btn" id="btn-sound" aria-label="开关音效" aria-pressed="true" title="音效">
+          <svg class="icon-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="icon-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-haptic" aria-label="开关震动" aria-pressed="true" title="震动">
+          <svg class="icon-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="7" y="4" width="10" height="16" rx="2"></rect>
+            <path d="M3.5 9.5L2 12l1.5 2.5"></path>
+            <path d="M20.5 9.5L22 12l-1.5 2.5"></path>
+          </svg>
+          <svg class="icon-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="7" y="4" width="10" height="16" rx="2"></rect>
+            <line x1="3" y1="3" x2="21" y2="21"></line>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-reset" aria-label="换一个" title="换一个">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 待机 3D 膨润软泥标题（首击后自动淡出，横屏自动收进顶部留白绝不压袋） -->
+    <div class="stage-title" id="stage-title" aria-hidden="true">
+      <div class="title-badge">
+        <span class="title-leaf" aria-hidden="true"></span>
+        <span>抹茶限定 · 盲盒捏捏</span>
+      </div>
+      <h1 class="title-main puff-lockup">
+        <span class="puff-tick puff-pink puff-tick-l">\</span><span class="puff-word puff-matcha">草本仔</span><span class="puff-tick puff-pink puff-tick-r">/</span>
+      </h1>
+      <p class="title-sub">脆皮抹茶泥 · <span class="title-sub-pop">点哪裂哪</span></p>
+    </div>
+
+    <!-- 纯白摄影棚居中舞台 -->
+    <section class="stage-wrap" id="stage-wrap">
+      <div class="stage-frame" id="stage-frame">
+        <canvas id="game-canvas" width="960" height="1280" role="img" aria-label="脆皮草本仔抹茶泥捏捏乐"></canvas>
+      </div>
+    </section>
+
+    <!-- 结算叠层（上下分栏，100% 留白露出正中央微笑成泥的草本仔与碎散 Herb） -->
+    <div class="verdict-overlay" id="verdict-overlay" aria-live="polite" hidden>
+      <div class="verdict-top">
+        <span class="verdict-badge" id="verdict-badge">丝滑揉泥派</span>
+        <p class="verdict-headline">
+          捏了 <span class="verdict-count puff-word-sm puff-matcha" id="verdict-count">--</span> 下，<span class="verdict-end-pop">成泥啦</span>
+        </p>
+        <p class="verdict-comment" id="verdict-comment">抹茶奶绿，软到粘手</p>
+      </div>
+      <div class="verdict-bottom">
+        <button type="button" class="verdict-cta" id="btn-next">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span>点一下，换一个</span>
+        </button>
+        <p class="verdict-sub-tip">再点袋子就是软糯手作袋</p>
+        <p class="verdict-record" id="verdict-record" hidden></p>
+      </div>
+    </div>
+
+    <!-- 底部提示 / 进度条 -->
+    <footer class="bottom-bar">
+      <div class="idle-hint" id="idle-hint">
+        <span class="hint-dot" aria-hidden="true"></span>
+        <span>点哪裂哪，压扁不回弹</span>
+      </div>
+
+      <div class="progress-pill" id="progress-pill" hidden>
+        <span class="progress-text">已捏 <strong id="tap-count">0</strong> 下</span>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill" id="progress-fill"></div>
+          <span class="track-tick" style="left: 25%"></span>
+          <span class="track-tick" style="left: 50%"></span>
+          <span class="track-tick" style="left: 75%"></span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- 加载蒙层 -->
+    <div class="loading-mask" id="loading-mask" role="status">
+      <div class="loading-emblem" aria-hidden="true">
+        <div class="loading-spinner"></div>
+        <span class="loading-leaf"></span>
+      </div>
+      <p>正在把草本仔装袋…</p>
+    </div>
+
+    <!-- 轻量提示 -->
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  </main>
+
+  <script src="audio.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
