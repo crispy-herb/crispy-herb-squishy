@@ -21,14 +21,27 @@
       this.enabled = true;
       this.hapticEnabled = true;
       this.canVibrate = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
-      this.isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent || '');
+      this.isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '') ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints>1);
+      this.canSwitch=this.isIOS && !this.canVibrate && 'switch' in document.createElement('input');
+      this.busyUntil=0;
     }
 
+    get enabled() { return this._enabled; }
+    set enabled(on) {
+      this._enabled = Boolean(on);
+      if(!this.output) return;
+      const t = this.ctx.currentTime, volume = this.output.gain;
+      volume.cancelScheduledValues(t);
+      volume.setTargetAtTime(this._enabled ? 0.9 : 0,t,.003);
+    }
     unlock() {
+      if(!this.enabled)return false;
       const AudioCtx = global.AudioContext || global.webkitAudioContext;
       if (!AudioCtx) return false;
       if (!this.ctx) {
-        this.ctx = new AudioCtx();
+        try { this.ctx = new AudioCtx({latencyHint:'interactive'}); }
+        catch { try {this.ctx = new AudioCtx()} catch {return false} }
 
         const hp = this.ctx.createBiquadFilter();
         hp.type = 'highpass';
@@ -55,10 +68,11 @@
         air.connect(gain);
         gain.connect(this.ctx.destination);
         this.master = hp;
+        this.output = gain;
 
         this._buildBuffers();
       }
-      if (this.ctx.state === 'suspended') {
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
         this.ctx.resume().catch(() => {});
       }
       return true;
@@ -72,7 +86,7 @@
       const ctx = this.ctx;
       const sr = ctx.sampleRate;
 
-      const whiteLen = Math.floor(sr * 1.2);
+      const whiteLen = Math.floor(sr * 0.44);
       const white = ctx.createBuffer(1, whiteLen, sr);
       const wData = white.getChannelData(0);
       for (let i = 0; i < whiteLen; i++) {
@@ -315,7 +329,7 @@
 
       // 2. 蛋壳级主断裂瞬态（0ms 干脆主“咔！”；双指夹捏触发左右立体声双咔）
       this._playCrackSnap(now + 0.001, {
-        pitchScale: pitchScale * this._rand(0.94, 1.08),
+        pitchScale: pitchScale * this._rand(0.98, 1.02),
         gain: isFinal ? 0.58 : (0.42 + 0.10 * crisp + combo * 0.04),
         pan: isPinch ? this._clampPan(basePan - 0.16) : basePan,
         crisp,
@@ -374,7 +388,7 @@
         isFinal ? 225 : 192 - localDmg * 38,
         isFinal ? 46 : 56,
         isFinal ? 0.17 : 0.072,
-        isFinal ? 0.31 : 0.19,
+        (isFinal ? 0.31 : 0.19) * (this.isIOS && this.hapticEnabled ? 1.14 : 1),
         basePan
       );
 
@@ -530,7 +544,26 @@
       this._playShellClick(now + 0.045, 920, 0.08, 0.058);
     }
 
+    // Only called in a trusted touch release or when enabling feedback.
+    // Safari may provide a single switch tick. It has no guaranteed motor API.
+    touchFeedback(){
+      if(!this.hapticEnabled || !this.canSwitch || document.hidden) return;
+      if(!this.tickLabel){
+        const label=document.createElement('label'), input=document.createElement('input');
+        input.type='checkbox';
+        input.setAttribute('switch','');
+        input.tabIndex=-1;
+        label.setAttribute('aria-hidden','true');
+        label.style.cssText='position:fixed;top:0;left:-80px;width:1px;height:1px;overflow:hidden;pointer-events:none';
+        label.append(input);
+        document.body.append(label);
+        this.tickLabel=label;
+      }
+      this.tickLabel.click();
+    }
+
     triggerMicroHaptic(kind = 'drag') {
+      if(performance.now()<this.busyUntil)return false;
       if (!this.hapticEnabled || !this.canVibrate) return false;
       const pattern = kind === 'release' ? [6] : [5];
       try {
@@ -552,7 +585,7 @@
       const squashAmp = isFinal ? 0.11 : isSoft ? 0.055 : isOozeBeat ? 0.072 : 0.042 + localDmg * 0.025;
 
       if (!this.hapticEnabled) {
-        return { nativeTriggered: false, shakeAmp: shakeAmp * 0.42, squashAmp };
+        return { nativeTriggered: false, shakeAmp: 0, squashAmp };
       }
 
       let nativeTriggered = false;
@@ -560,13 +593,14 @@
         let pattern;
         if (isFinal) pattern = [18, 16, 12, 14, 28, 20, 38];
         else if (isSoft) pattern = isPinch ? [10, 14, 8] : [9];
-        else if (isPinch) pattern = [14, 14, 18];
+        else if (isPinch) pattern = [24, 14, 18];
         else if (isOozeBeat) pattern = [11, 16, 16, 18, 10];
-        else if (localDmg <= 0.28) pattern = [10, 22, 8];
-        else pattern = [12, 18, 9, 22, 12];
+        else if (localDmg <= 0.28) pattern = [24, 17, 12];
+        else pattern = [17, 17, 10];
 
         try {
           nativeTriggered = navigator.vibrate(pattern);
+          if(nativeTriggered) this.busyUntil=performance.now()+pattern.reduce((a,b)=>a+b,0);
         } catch {
           nativeTriggered = false;
         }

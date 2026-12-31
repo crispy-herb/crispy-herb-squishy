@@ -8,7 +8,7 @@
  *      B = 碎壳揉碎混合度（反复揉压同处，尖锐绿片柔化融合为均匀绵密泥）
  *    - uCrackTex（960×1280 极细蛋壳级程序脆纹网络，绿色外壳色度门控 + 保护区双层擦除）
  * 2. 可爱表情彻底解耦：仅在 FACE_EXPR 柔边椭圆内随总压扁度独立切换 stage-00/01/03/06/08 表情！
- * 3. 高潮总崩解：身体真实压扁覆盖率达到 ~74%（或饱满点击达到 28 下）时，
+ * 3. 高潮总崩解：身体真实压扁覆盖率达到 66% 且至少 17 下（或有效点击达到 35 下）时，
  *    从最后点击处发起约 0.52s 的有机波浪崩解，全壳融进 stage-10 微笑与碎散 Herb！
  * 4. 终局“手作袋”模式：深沉缓慢陷入 + 指印柔和滞留 0.9–1.5s，拖动连续抹泥。
  */
@@ -21,46 +21,57 @@
   const DH = 640;
   const MAX_DENTS = 8;
 
-  // 触发总崩解的真实压扁覆盖率阈值与安全兜底点击数（保留 15~30 惊喜节奏）
+  // 触发总崩解的真实压扁覆盖率阈值与安全兜底点击数（保留 17~35 惊喜节奏）
   const COLLAPSE_COVERAGE = 0.66;
-  const MIN_TAPS_TO_COLLAPSE = 15;
-  const MAX_TAPS_FALLBACK = 29;
+  const MIN_TAPS_TO_COLLAPSE = 17;
+  const MAX_TAPS_FALLBACK = 35;
 
   // 透明 PVC/EVA 自封袋内部点击热区（960x1280 坐标系）
   const POUCH = { x1: 100, y1: 184, x2: 858, y2: 1102 };
 
   // 五官 & 白字保护区（保证表情和 Herb 早期清晰可爱，绝不糊脸/重字）
-  const FACE_SAFE = { cx: 480, cy: 632, rx: 162, ry: 138 };
-  const TEXT_SAFE = { cx: 468, cy: 802, rx: 132, ry: 68 };
+  const FACE_SAFE = { cx: 480, cy: 650, rx: 135, ry: 102 };
+  const TEXT_SAFE = { cx: 466, cy: 809, rx: 92, ry: 39 };
   // 表情独立置换椭圆（实测覆盖眉毛 y=554 至张嘴下沿 y=726，完整切换惊讶 O / 撇嘴 / > < / 晕眼）
   const FACE_EXPR = { cx: 480, cy: 642, rx: 128, ry: 108 };
 
-  // 真实草本仔身体多椭圆轮廓（叶帽 + 肚皮 + 双手 + 双脚）
-  const BODY_ELLIPSES = [
-    { cx: 506, cy: 485, rx: 148, ry: 175 }, // 叶子兜帽
-    { cx: 472, cy: 762, rx: 148, ry: 142 }, // 圆肚子
-    { cx: 315, cy: 675, rx: 72, ry: 68 },   // 角色右手（屏幕左侧）
-    { cx: 632, cy: 735, rx: 68, ry: 64 },   // 角色左手（屏幕右侧）
-    { cx: 476, cy: 905, rx: 132, ry: 96 },  // 双脚
-  ];
-
-  // 覆盖率采样网格（预先筛选落在身体壳内且避开保护区的真实有效格点）
+  // Use the actual green silhouette, including the leaf tip, fingers and both feet.
+  // A ten-pixel hit tolerance only applies to a thin edge, never to the empty pouch.
+  const shell = new Uint8Array(W * H);
   const COVERAGE_CELLS = [];
-  for (let y = 320; y <= 985; y += 34) {
-    for (let x = 265; x <= 685; x += 34) {
-      const inBody = BODY_ELLIPSES.some((e) => {
-        const nx = (x - e.cx) / e.rx;
-        const ny = (y - e.cy) / e.ry;
-        return nx * nx + ny * ny < 0.94;
-      });
-      const inFace = ((x - FACE_SAFE.cx) / (FACE_SAFE.rx - 18)) ** 2 + ((y - FACE_SAFE.cy) / (FACE_SAFE.ry - 18)) ** 2 < 1;
-      const inText = ((x - 475) / 145) ** 2 + ((y - 806) / 60) ** 2 < 1;
-      if (inBody && !inFace && !inText) {
-        COVERAGE_CELLS.push({ x, y, frac: 0, crush: 0, knead: 0 });
+  function buildHitMap(source) {
+    const c = document.createElement('canvas');
+    c.width=W; c.height=H;
+    const g=c.getContext('2d');
+    g.drawImage(source,0,0);
+    const data=g.getImageData(0,0,W,H).data;
+    for (let y=309;y<1035;y++) for(let x=246;x<708;x++){
+      const n=y*W+x, i=n*4;
+      if(data[i+1]-data[i]>9 && data[i+1]-data[i+2]>24 && !isInsideSafeZone(x,y)){
+        shell[n]=1;
+        if(x%16===8 && y%16===8) COVERAGE_CELLS.push({x,y,frac:0,crush:0,knead:0});
       }
     }
+    if(webgl){
+      // Precompute a continuous 26 px eight-neighbour falloff, replacing the eight isolated samples.
+      // Pack it in the unused base alpha. RGB is unchanged, even at zero alpha.
+      const dist=new Uint8Array(W*H);
+      for(let i=0;i<dist.length;i++)dist[i]=shell[i]?0:78;
+      for(let y=300;y<1060;y++)for(let x=200;x<760;x++){
+        const i=y*W+x;
+        dist[i]=Math.min(dist[i],3+dist[i-1],3+dist[i-W],4+dist[i-W-1],4+dist[i-W+1]);
+      }
+      for(let y=1059;y>=300;y--)for(let x=759;x>=200;x--){
+        const i=y*W+x;
+        dist[i]=Math.min(dist[i],3+dist[i+1],3+dist[i+W],4+dist[i+W-1],4+dist[i+W+1]);
+      }
+      for(let i=0;i<dist.length;i++)data[i*4+3]=255*clamp(1-dist[i]/78,0,1);
+      const gl=webgl.gl;
+      gl.bindTexture(gl.TEXTURE_2D,textures[0]);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(data.buffer));
+    }
+    c.width=c.height=1;
   }
-
   const STORAGE_KEY = 'crispy-herb-stats-v1';
 
   // 9 张像素对齐主帧（保留全部原图，按职能分工）
@@ -107,7 +118,6 @@
     idleHint: document.getElementById('idle-hint'),
     progressPill: document.getElementById('progress-pill'),
     tapCount: document.getElementById('tap-count'),
-    progressFill: document.getElementById('progress-fill'),
     verdictOverlay: document.getElementById('verdict-overlay'),
     verdictBadge: document.getElementById('verdict-badge'),
     verdictCount: document.getElementById('verdict-count'),
@@ -176,7 +186,7 @@
 
     void main() {
       float aspect = uRes.x / uRes.y;
-      vec2 baseUv = vUv + uShake;
+      vec2 baseUv = vUv + uShake * pouchMask(vUv);
       float inside = pouchMask(vUv);
 
       vec2 center = vec2(0.5, 0.54);
@@ -190,19 +200,18 @@
       float rD = texture2D(uDamageTex, uv + vec2(0.0, dStep.y)).r;
       vec2 plasticGrad = vec2(rR - rL, rD - rU);
       // 保护脸部与 Herb 白字不被外扩位移拉扯变形
-      float fProtect = 1.0 - smoothstep(0.68, 1.05, length((uv - uFaceExpr.xy) / uFaceExpr.zw));
-      vec2 herbNorm = (uv - vec2(475.0 / uRes.x, 818.0 / uRes.y)) / vec2(180.0 / uRes.x, 88.0 / uRes.y);
-      float hProtect = 1.0 - smoothstep(0.68, 1.05, length(herbNorm));
+      float fProtect = 1.0 - smoothstep(0.87, 1.11, length((uv*uRes-vec2(480.,650.))/vec2(135.,102.)));
+      vec2 herbNorm = (uv - vec2(466.,809.) / uRes) / (vec2(98.,45.) / uRes);
+      float hProtect = 1.0 - smoothstep(0.85, 1.20, length(herbNorm));
       float keepCenter = clamp(1.0 - max(fProtect, hProtect), 0.0, 1.0);
       float plasticWeight = (1.0 - uCollapse * 0.88) * inside * keepCenter;
       vec2 plasticOff = plasticGrad * (0.020 * plasticWeight);
-      float pLen = length(plasticOff);
-      if (pLen > 0.013) {
-        plasticOff *= (0.013 * (1.0 - exp(-pLen / 0.013))) / pLen;
-      }
+      // Smooth bounded displacement, no discontinuity at the cap.
+      plasticOff *= inversesqrt(1.0 + dot(plasticOff,plasticOff)*11500.0);
 
       // 2. 实时指压局部变形（脆壳边缘利落；软泥手作袋深沉圆润 + 边缘软隆起）
       vec2 totalOffset = plasticOff;
+      float weight = 0.;
       float rawShadow = 0.0;
       float rawFlat = 0.0;
       float rawContact = 0.0;
@@ -228,12 +237,14 @@
         if (rn < 2.2) {
           float falloff = exp(-rn * rn * (2.08 - 0.30 * dentSoft));
           float kBase = (0.35 + 0.11 * dentSoft) * depth * inside;
+          weight += depth * falloff;
           totalOffset -= vec2(diff.x * 1.14, diff.y * 0.92) * (kBase * falloff);
 
-          float flatPad = smoothstep(1.12, 0.14, rn);
+          float flatPad = 1.0 - smoothstep(0.14, 1.12, rn);
           float rimCenter = mix(0.76, 0.96, dentSoft);
           float rimWidth  = mix(0.24, 0.46, dentSoft);
-          float softRim = exp(-pow((rn - rimCenter) / rimWidth, 2.0));
+          float rim=(rn-rimCenter)/rimWidth;
+          float softRim = exp(-rim*rim);
           float lightDot = dot(normalize(metric + vec2(0.0001)), normalize(vec2(0.65, 0.76)));
 
           rawFlat   += flatPad * depth * inside;
@@ -244,45 +255,35 @@
         }
       }
 
-      float offLen = length(totalOffset);
-      if (offLen > 0.092) {
-        totalOffset *= (0.092 * (1.0 - exp(-offLen / 0.092))) / offLen;
-      }
+      totalOffset /= max(1.0,weight);
+      totalOffset *= (1.0-.96*fProtect)*(1.0-.76*hProtect*(1.0-uCollapse));
+      totalOffset *= inversesqrt(1.0 + dot(totalOffset,totalOffset)*520.0);
 
       vec2 sampleUv = clamp(uv + totalOffset, 0.0, 1.0);
       vec4 dmg = texture2D(uDamageTex, sampleUv);
+      dmg.rgb *= keepCenter;
       float crush = dmg.r;
       float frac  = dmg.g;
       float knead = dmg.b;
 
       // 3. 基底：stage-00 完好光滑壳（没按过的部位永远光滑完好！）
-      vec3 colBase  = texture2D(uBaseTex, sampleUv).rgb;
+      vec4 baseSample=texture2D(uBaseTex,sampleUv);
+      vec3 colBase=baseSample.rgb;
       vec3 colFlake = texture2D(uFlakeTex, sampleUv).rgb;
       vec3 colFinal = texture2D(uFinalTex, sampleUv).rgb;
       vec3 col = colBase;
 
       // 4. 局部递进揭壳（零撕裂、零悬浮碎屑，实体连通的宽扁大理石纹抹茶泥翅膀！）
-      if (uCollapse < 0.999) {
+      if (uCollapse < 0.999 && (crush>0.001 || frac>0.001)) {
         float baseShell = greenShellGate(colBase);
-        // 8 向连通软扩张（最大 ~26px），确保外扩泥翅 100% 实心连着原体不破洞、不飘飞
-        float d1 = 13.0;
-        float d2 = 26.0;
-        vec2 o1 = vec2(d1 / uRes.x, d1 / uRes.y);
-        vec2 o2 = vec2(d2 / uRes.x, d2 / uRes.y);
-        float near1 = max(
-          max(greenShellGate(texture2D(uBaseTex, sampleUv + vec2(o1.x, 0.0)).rgb),
-              greenShellGate(texture2D(uBaseTex, sampleUv - vec2(o1.x, 0.0)).rgb)),
-          max(greenShellGate(texture2D(uBaseTex, sampleUv + vec2(0.0, o1.y)).rgb),
-              greenShellGate(texture2D(uBaseTex, sampleUv - vec2(0.0, o1.y)).rgb))
-        );
-        float near2 = max(
-          max(greenShellGate(texture2D(uBaseTex, sampleUv + vec2(o2.x * 0.72, o2.y * 0.72)).rgb),
-              greenShellGate(texture2D(uBaseTex, sampleUv + vec2(-o2.x * 0.72, o2.y * 0.72)).rgb)),
-          max(greenShellGate(texture2D(uBaseTex, sampleUv + vec2(o2.x * 0.72, -o2.y * 0.72)).rgb),
-              greenShellGate(texture2D(uBaseTex, sampleUv + vec2(-o2.x * 0.72, -o2.y * 0.72)).rgb))
-        );
-        float bodyReach = max(baseShell, max(near1, near2 * 0.94));
-        float finalShell = smoothstep(0.02, 0.085, colFinal.g - colFinal.r) * smoothstep(0.06, 0.16, colFinal.g - colFinal.b);
+        float bodyReach = smoothstep(0.,.85,baseSample.a);
+        float finalShell = smoothstep(-.014, .026, colFinal.g-colFinal.r) * smoothstep(.032,.112,colFinal.g-colFinal.b);
+        // The scattered final letters extend beyond the original word on the belly.
+        vec2 xy=sampleUv*uRes;
+        float wordBand=smoothstep(756.,777.,xy.y)*(1.-smoothstep(866.,886.,xy.y))
+                       *(1.-smoothstep(150.,178.,abs(xy.x-468.)));
+        float fillLetter=wordBand*(1.-smoothstep(.080,.15,colFinal.g-colFinal.b));
+        finalShell=max(finalShell,fillLetter);
 
         // 高频有机边缘扰动，模拟真实碎壳不规则轮廓
         float nEdge = sin(sampleUv.x * 78.0 + sampleUv.y * 46.0) * 0.04
@@ -290,10 +291,12 @@
         float fPert = frac + nEdge;
 
         // 4a. 二段：大片薄壳分离塌陷 (stage-06)，严格贴合绿壳本体
-        float flakeMask = smoothstep(0.32, 0.62, fPert) * baseShell * inside;
+        float flakeMask = smoothstep(0.25, 0.59, fPert) * baseShell * inside * keepCenter;
         // 4b. 三段：实心连通的真实 stage-10 宽扁抹茶奶泥翅膀（同时受 bodyReach + 真实 stage-10 泥轮廓约束）
-        float wingReach = max(bodyReach * smoothstep(0.60, 0.92, fPert), finalShell * smoothstep(0.76, 0.98, fPert) * near1);
-        float mudMask = clamp(wingReach, 0.0, 1.0) * inside * (1.0 - max(fProtect, hProtect));
+        float wingReach = mix(baseShell,bodyReach,0.74) * smoothstep(0.57, 0.96, fPert) * finalShell;
+        // Under the first crack only, expose a small seam of pale filling.
+        float seam = smoothstep(.275,.44,frac)*smoothstep(.22,.41,fPert)*.46*baseShell*finalShell;
+        float mudMask = clamp(max(seam,wingReach), 0.0, 1.0) * inside * (1.0 - max(fProtect, hProtect));
 
         if (flakeMask > 0.002) {
           col = mix(col, colFlake, flakeMask);
@@ -310,7 +313,10 @@
 
         if (mudMask > 0.002) {
           // 保留大理石碎壳颗粒感（knead * 0.15），并给泥翅外缘极柔和立体厚度边
-          vec3 marbledMud = mix(colFinal, vec3(0.71, 0.78, 0.56) * (0.90 + 0.16 * colFinal.g), knead * 0.15);
+          // Keep the stage-10 crumb detail while kneading darker flakes into pale cream.
+          float deep = smoothstep(.63,.94,frac);
+          vec3 cream = vec3(.753,.807,.574)*(.84+.21*colFinal.g);
+          vec3 marbledMud = mix(colFinal,cream,max(fillLetter,deep*(.24+.44*knead)));
           col = mix(col, marbledMud, mudMask);
         }
 
@@ -321,7 +327,7 @@
 
       // 5. 极细蛋壳级程序脆纹（只留在完好/半裂绿壳上，绝不污染肤色/Herb/白底）
       float crackFade = (1.0 - smoothstep(0.66, 0.95, frac)) * (1.0 - smoothstep(0.15, 0.65, uCollapse));
-      if (crackFade > 0.004) {
+      if (crackFade > 0.004 && frac>0.003) {
         float cCenter = texture2D(uCrackTex, sampleUv).a;
         vec2 cPx = vec2(1.85 / uRes.x, 1.85 / uRes.y);
         float cL = texture2D(uCrackTex, sampleUv - vec2(cPx.x, 0.0)).a;
@@ -331,7 +337,7 @@
         float cNbr = max(max(cL, cR), max(cU, cD));
 
         if (cCenter > 0.015 || cNbr > 0.015) {
-          float shellGate = greenShellGate(col);
+          float shellGate = greenShellGate(col)*keepCenter;
           float stress = clamp(rawFlat * 0.58 + rawSnap * 0.98 + crush * 0.35, 0.0, 1.0);
           float cAlpha = clamp(max(cCenter, cNbr * (0.34 + 0.36 * stress)), 0.0, 1.0) * crackFade * shellGate * inside;
 
@@ -351,11 +357,11 @@
       if (uCollapse < 0.98) {
         vec2 fn = (sampleUv - uFaceExpr.xy) / uFaceExpr.zw;
         float fDist = length(fn);
-        float faceMask = (1.0 - smoothstep(0.76, 1.0, fDist)) * (1.0 - smoothstep(0.18, 0.55, uCollapse));
+        float faceMask = 1.0 - smoothstep(0.79, 1.04, fDist);
         if (faceMask > 0.002) {
           vec3 facePrev = texture2D(uFacePrevTex, sampleUv).rgb;
           vec3 faceCurr = texture2D(uFaceCurrTex, sampleUv).rgb;
-          vec3 faceCol = mix(facePrev, faceCurr, uFaceMix);
+          vec3 faceCol = mix(facePrev, faceCurr, smoothstep(.32,.68,uFaceMix));
           float skinKeep = 1.0 - smoothstep(0.18, 0.58, greenShellGate(faceCol));
           col = mix(col, faceCol, faceMask * skinKeep);
         }
@@ -366,7 +372,7 @@
         vec2 cDiff = (vUv - uCollapseOrigin);
         cDiff.x *= aspect;
         float dist = length(cDiff);
-        float ang = atan(cDiff.y, cDiff.x);
+        float ang = atan(cDiff.y, cDiff.x+0.000001);
         // 轻微不规则有机边（绝非几何圆环按钮波纹！）
         float wobble = 0.045 * sin(ang * 5.0 + 1.2) + 0.03 * cos(ang * 9.0 - 0.7);
         float front = uCollapse * 1.48;
@@ -374,7 +380,12 @@
         float waveFinal = 1.0 - smoothstep(front - 0.30, front - 0.04, dist + wobble);
 
         vec3 colPreFinal = texture2D(uCollapseTex, sampleUv).rgb;
+        // Switch whole facial features and lettering together, never bisect them with the wave.
+        float guard = max(fProtect,hProtect);
+        float arrival = smoothstep(.27,.34,uCollapse);
         vec3 colWave = mix(colPreFinal, colFinal, waveFinal);
+        colWave = mix(colWave, colFinal, guard);
+        waveMid = mix(waveMid, arrival, guard);
         col = mix(col, colWave, max(waveMid, smoothstep(0.72, 1.0, uCollapse)));
       }
 
@@ -392,12 +403,14 @@
         col += vec3(1.0) * sheen;
       }
 
-      gl_FragColor = vec4(col, 1.0);
+      // Fixed heat-weld and zipper, even during the last wave.
+      float sleeve = smoothstep(0.0,0.96,inside);
+      gl_FragColor = vec4(mix(texture2D(uBaseTex,vUv).rgb,col,sleeve), 1.0);
     }
   `;
 
   function initWebGL(canvas) {
-    const gl = canvas.getContext('webgl', { alpha: false, antialias: true, preserveDrawingBuffer: false });
+    const gl = canvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false });
     if (!gl) return null;
 
     function compile(type, src) {
@@ -502,19 +515,77 @@
   const crackCtx = crackCanvas.getContext('2d');
   const crackTex = webgl ? createTexture(webgl.gl, crackCanvas) : null;
 
-  function syncCanvasTexture(tex, sourceCanvas) {
-    if (!webgl || !tex) return;
-    const gl = webgl.gl;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
+  // WebGL 1: coalesce dirty regions per frame, then upload only the changed patch.
+  // A Canvas2D fallback still masks each tap to real shell pixels.
+  let layerDirty=true, flatLayer;
+  function renderFlat(shX,shY){
+    const g=ctx2d;
+    if(!flatLayer){
+      flatLayer=document.createElement('canvas');
+      flatLayer.width=DW;flatLayer.height=DH;
+    }
+    if(layerDirty){
+      const layer=flatLayer.getContext('2d'), rgba=damageCtx.getImageData(0,0,DW,DH), a=rgba.data;
+      layer.drawImage(images[0],0,0,DW,DH);
+      function mask(image,lo,hi){
+        const mask=damageCtx.createImageData(DW,DH);
+        for(let y=154;y<518;y++)for(let x=122;x<355;x++){
+          const i=(y*DW+x)*4;
+          if(shell[2*y*W+x*2]) {
+            const word=image===images[8] ? clamp((Math.abs(x-234)-74)/15,0,1)
+              +clamp((Math.abs(y-411)-22)/12,0,1) : 1;
+            mask.data[i+3]=255*Math.min(1,word)*clamp((a[i+1]-lo)/(hi-lo),0,1);
+          }
+        }
+        scratch.width=DW;scratch.height=DH;crop.putImageData(mask,0,0);
+        crop.globalCompositeOperation='source-in';
+        crop.drawImage(image,0,0,DW,DH);
+        layer.drawImage(scratch,0,0);
+      }
+      mask(images[5],63,150);mask(images[8],105,212);mask(crackCanvas,0,36);
+      layerDirty=false;
+    }
+    g.save();g.fillStyle='#f8f8f8';g.fillRect(0,0,W,H);g.translate(shX,shY);
+    g.drawImage(flatLayer,0,0,W,H);
+    g.save();g.beginPath();
+    g.ellipse(FACE_EXPR.cx,FACE_EXPR.cy,FACE_EXPR.rx,FACE_EXPR.ry,0,0,Math.PI*2);
+    g.clip();g.drawImage(images[state.faceCurrStage],0,0,W,H);g.restore();
+    if(state.collapse>0){g.globalAlpha=state.collapse;g.drawImage(images[8],0,0,W,H);g.globalAlpha=1;}
+    for(const d of dents)if(d.depth>.01){
+      const x=d.x*W,y=d.y*H,r=d.radius*W*.56;
+      const grad=g.createRadialGradient(x,y,0,x,y,r);
+      grad.addColorStop(0,'rgba(50,62,22,'+(.24*d.depth)+')');
+      grad.addColorStop(1,'rgba(50,62,22,0)');g.fillStyle=grad;g.fillRect(x-r,y-r,r*2,r*2);
+    }
+    g.restore();
   }
-
-  function syncDamageTexture() {
-    syncCanvasTexture(damageTex, damageCanvas);
+  const dirty = new Map();
+  const scratch = document.createElement('canvas');
+  const crop = scratch.getContext('2d');
+  function invalidate(tex, source, x=0, y=0, radius=Infinity) {
+    if(!webgl){layerDirty=true;return;}
+    const box=dirty.get(tex)||{source,l:source.width,t:source.height,r:0,b:0};
+    box.l=Math.max(0,Math.min(box.l,Math.floor(x-radius)));
+    box.t=Math.max(0,Math.min(box.t,Math.floor(y-radius)));
+    box.r=Math.min(source.width,Math.max(box.r,Math.ceil(x+radius)));
+    box.b=Math.min(source.height,Math.max(box.b,Math.ceil(y+radius)));
+    dirty.set(tex,box);
   }
-
-  function syncCrackTexture() {
-    syncCanvasTexture(crackTex, crackCanvas);
+  function flushTextures(){
+    const gl=webgl.gl;
+    for(const [tex,{source,l,t,r,b}] of dirty){
+      gl.bindTexture(gl.TEXTURE_2D,tex);
+      let image=source;
+      if(r-l<source.width || b-t<source.height){
+        if(scratch.width!==r-l)scratch.width=r-l;
+        if(scratch.height!==b-t)scratch.height=b-t;
+        crop.globalCompositeOperation='copy';
+        crop.drawImage(source,l,t,r-l,b-t,0,0,r-l,b-t);
+        image=scratch;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D,0,l,t,gl.RGBA,gl.UNSIGNED_BYTE,image);
+    }
+    dirty.clear();
   }
 
   const dents = Array.from({ length: MAX_DENTS }, () => ({
@@ -571,7 +642,6 @@
     toastTimer: null,
     bumpTimer: null,
     moodCrackTimer: null,
-    hapticHintShown: false,
     shakeTime: 0,
     shakeDur: 0.11,
     shakeAmp: 0,
@@ -638,7 +708,9 @@
   }
 
   function isNearBody(x, y) {
-    return BODY_ELLIPSES.some((e) => inEllipse(x, y, e));
+    if(isInsideSafeZone(x,y)) return false;
+    const n=Math.round(y)*W+Math.round(x);
+    return !!(shell[n]||shell[n-9]||shell[n+9]||shell[n-9*W]||shell[n+9*W]);
   }
 
   /** 分区脆厚参数：叶尖/双手/双脚薄脆先开；肚皮/厚帽略沉更饱满爆浆 */
@@ -678,7 +750,7 @@
     for (const c of COVERAGE_CELLS) {
       const dist = Math.hypot(c.x - px, c.y - py);
       if (dist < 105) {
-        const w = Math.exp(-(dist * dist) / (58 * 58));
+        const w = Math.exp(-(dist * dist) / (30 * 30));
         wSum += w;
         fracSum += c.frac * w;
         crushSum += c.crush * w;
@@ -701,7 +773,7 @@
     for (const c of COVERAGE_CELLS) {
       const d2 = (c.x - px) ** 2 + (c.y - py) ** 2;
       if (d2 < r2 * 1.45) {
-        const fall = Math.exp(-d2 / (r2 * 0.56));
+        const fall = Math.exp(-d2 / (r2 * 0.62));
         c.crush = clamp(c.crush + addCrush * fall, 0, 1);
         c.frac = clamp(c.frac + addFrac * fall, 0, 1);
         if (c.frac >= 0.65) {
@@ -731,7 +803,7 @@
       damageCtx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const a = (i / steps) * Math.PI * 2;
-        const wob = 1 + 0.19 * Math.sin(a * 3 + p1) + 0.12 * Math.cos(a * 5 + p2) + 0.07 * Math.sin(a * 7 + p3);
+        const wob = 1 + 0.055 * Math.sin(a * 3 + p1) + 0.038 * Math.cos(a * 5 + p2) + 0.019 * Math.sin(a * 7 + p3);
         const sx = cx + Math.cos(a) * rad * wob;
         const sy = cy + Math.sin(a) * rad * wob * 0.94;
         if (i === 0) damageCtx.moveTo(sx, sy);
@@ -742,8 +814,8 @@
 
     damageCtx.save();
     damageCtx.globalCompositeOperation = 'lighter';
-    drawOrganicSplat(dx, dy, dr * (isDrag ? 0.92 : 1.0));
-    const grad = damageCtx.createRadialGradient(dx, dy, dr * 0.12, dx, dy, dr * 1.18);
+    drawOrganicSplat(dx, dy, dr * (isDrag ? 1.07 : 1.15));
+    const grad = damageCtx.createRadialGradient(dx, dy, dr * 0.12, dx, dy, dr * 1.075);
     grad.addColorStop(0.0, `rgb(${rVal}, ${gVal}, ${bVal})`);
     grad.addColorStop(0.55, `rgb(${Math.round(rVal * 0.85)}, ${Math.round(gVal * 0.82)}, ${Math.round(bVal * 0.72)})`);
     grad.addColorStop(1.0, 'rgb(0, 0, 0)');
@@ -751,9 +823,7 @@
     damageCtx.fill();
     damageCtx.restore();
 
-    // 严格保护脸部与 Herb 白字区域：确保不会出现双字重影与糊脸
-    punchSafeZones(damageCtx, scaleX, scaleY);
-    syncDamageTexture();
+    invalidate(damageTex,damageCanvas,dx,dy,dr*1.42+2);
   }
 
   function showToast(msg, ms = 2500) {
@@ -775,7 +845,7 @@
 
   function bumpProgressPill() {
     els.progressPill.classList.remove('is-bump');
-    void els.progressPill.offsetWidth;
+    
     els.progressPill.classList.add('is-bump');
     clearTimeout(state.bumpTimer);
     state.bumpTimer = setTimeout(() => {
@@ -789,7 +859,7 @@
     els.moodDot.style.backgroundColor = info.dot;
     if (pop) {
       els.moodChip.classList.remove('is-pop');
-      void els.moodChip.offsetWidth;
+      
       els.moodChip.classList.add('is-pop');
       setTimeout(() => els.moodChip.classList.remove('is-pop'), 220);
     }
@@ -799,7 +869,7 @@
     if (tapCount <= 0) return 0;
     let best = 1;
     for (let i = 1; i < EXPR_SEQUENCE.length; i++) {
-      if (coverage >= EXPR_SEQUENCE[i].at) best = EXPR_SEQUENCE[i].stageIdx;
+      if (Math.min(tapCount*.16,Math.max(coverage, tapCount / MAX_TAPS_FALLBACK * 0.79)) >= EXPR_SEQUENCE[i].at) best = EXPR_SEQUENCE[i].stageIdx;
     }
     return best;
   }
@@ -822,24 +892,6 @@
     els.canvas.classList.remove('is-pressing');
   }
 
-  function punchSafeZones(c, sx = 1, sy = 1) {
-    c.save();
-    c.globalCompositeOperation = 'destination-out';
-    const punchEllipse = (cx, cy, rx, ry) => {
-      c.fillStyle = 'rgba(0,0,0,0.55)';
-      c.beginPath();
-      c.ellipse(cx * sx, cy * sy, (rx + 8) * sx, (ry + 8) * sy, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = 'rgba(0,0,0,1)';
-      c.beginPath();
-      c.ellipse(cx * sx, cy * sy, rx * sx, ry * sy, 0, 0, Math.PI * 2);
-      c.fill();
-    };
-    punchEllipse(FACE_SAFE.cx, FACE_SAFE.cy, FACE_SAFE.rx - 14, FACE_SAFE.ry - 12);
-    punchEllipse(475, 818, 186, 92);
-    c.restore();
-  }
-
   function clearDamage() {
     damageCtx.clearRect(0, 0, DW, DH);
     for (const c of COVERAGE_CELLS) {
@@ -848,13 +900,13 @@
       c.knead = 0;
     }
     state.coverage = 0;
-    syncDamageTexture();
+    invalidate(damageTex,damageCanvas);
   }
 
   function clearCracks() {
     crackCtx.clearRect(0, 0, W, H);
     state.crackStamps = 0;
-    syncCrackTexture();
+    invalidate(crackTex,crackCanvas);
   }
 
   function strokeHairlineBranch(c, startX, startY, angle, totalLen, startWidth, maxDepth) {
@@ -926,9 +978,8 @@
     }
     crackCtx.restore();
 
-    punchSafeZones(crackCtx, 1, 1);
     state.crackStamps += 1;
-    syncCrackTexture();
+    invalidate(crackTex,crackCanvas,tapX,tapY,isMicro?112:208);
     return true;
   }
 
@@ -947,6 +998,7 @@
     state.verdictUnlockedAt = 0;
     state.shakeTime = 0;
     state.shakeAmp = 0;
+    state.pulse?.cancel();
     clearDents();
     clearDamage();
     clearCracks();
@@ -956,15 +1008,16 @@
     els.idleHint.hidden = false;
     els.progressPill.hidden = true;
     els.tapCount.textContent = '0';
-    els.progressFill.style.width = '0%';
     els.verdictOverlay.hidden = true;
     els.verdictRecord.hidden = true;
 
     if (playSound) audio.playReset();
+    ensureLoop();
   }
 
   /** 两段式手感：完好脆壳=分区抵抗→瞬折→永久塌扁外扩；软泥/手作袋=深沉柔软、指印缓平 */
   function spawnDent(u, v, { localDmg, isFinal, isPostSquish, held, zone }) {
+    for(let n=0;n<MAX_DENTS && dents[nextDentIdx].held;n++)nextDentIdx=(nextDentIdx+1)%MAX_DENTS;
     const d = dents[nextDentIdx];
     nextDentIdx = (nextDentIdx + 1) % MAX_DENTS;
     const now = performance.now();
@@ -987,7 +1040,7 @@
       d.snapped = false;
       d.vel = 0.8;
     } else {
-      d.depth = d.peakDepth;
+      d.depth = isPostSquish ? 0.28 : d.peakDepth;
       d.targetDepth = held ? (isSoftZone ? 1.08 : 0.96) : (isFinal ? 0.48 : 0.58);
       d.snapDelay = 0;
       d.snapped = true;
@@ -997,6 +1050,7 @@
     d.contact = held ? 0.94 : 0.72;
     // 不可逆留印感：软泥手作袋留浅印更久（1.0–1.5s 柔和抚平）
     d.residual = isSoftZone ? 0.58 : 0.34 + localDmg * 0.22;
+    d.outside=false;
     d.held = held;
     d.birth = now;
     d.snapFlash = isSoftZone ? 0.16 : 1.0;
@@ -1004,13 +1058,14 @@
     d.lastDragCrackAt = now;
     d.lastDragStampAt = now;
     d.lastHoldPulseAt = now + 180;
+    d.lastPrintU=clampedU;d.lastPrintV=clampedV;
     d.lastDragU = clampedU;
     d.lastDragV = clampedV;
     return d;
   }
 
   function triggerDirectionalShake(u, v, amp, dur) {
-    if (reducedMotion) {
+    if (reducedMotion || !audio.hapticEnabled) {
       state.shakeTime = 0;
       state.shakeAmp = 0;
       return;
@@ -1020,6 +1075,16 @@
     const len = Math.hypot(dx, dy) || 1;
     state.shakeDirX = (dx / len) * 0.55 + rand(-0.4, 0.4);
     state.shakeDirY = (dy / len) * 0.55 + 0.65;
+    if (audio.isIOS && els.canvas.animate) {
+      // A short compositor impulse independent of WebGL frame time. No scale.
+      const p = Math.min(4.2,amp * .98);
+      state.pulse?.cancel();
+      state.pulse = els.canvas.animate([0,1,-.57,.24,0].map((k,i)=>({
+        transform: 'translate3d('+(-k*p*(u-.5)*2)+'px,'+(k*p)+'px,0)',
+        offset: [0,.12,.36,.63,1][i]
+      })), {duration:dur>.2?162:108,easing:'linear'});
+      amp*=.35;
+    }
     state.shakeTime = dur;
     state.shakeDur = Math.max(0.05, dur);
     state.shakeAmp = amp;
@@ -1028,6 +1093,7 @@
   function triggerGrandCollapse(u, v) {
     state.collapseActive = true;
     state.collapse = 0.005;
+    state.collapseStart = performance.now();
     state.collapseOriginX = u;
     state.collapseOriginY = v;
     setPhase('settling');
@@ -1041,15 +1107,17 @@
 
   function pressAt(u, v, pointerId = null) {
     if (!state.ready) return;
-    audio.unlock();
 
     if (!isInsidePouchUv(u, v)) {
-      audio.playOutsideTap();
+      // The surroundings and the seal are inert.
       return;
     }
 
     const px = u * W;
     const py = v * H;
+    if(state.phase!=='done' && state.phase!=='settling' && !isNearBody(px,py))return;
+    ensureLoop();
+    if (audio.enabled) audio.unlock();
     const pan = clamp((u - 0.5) * 1.15, -0.65, 0.65);
 
     // 终局“手作袋”揉泥模式：柔和深按、慢沉留印、双指夹捏更饱满
@@ -1086,17 +1154,17 @@
 
     // 严格只在你点中的局部施加压扁、裂纹与外扩抹茶泥翅膀！
     const crushRadius = (88 + zone.radiusBoost + state.combo * 14 + (localBefore < 0.3 ? 6 : 20)) * (isPinch ? 1.14 : 1.0);
-    const addFrac = (localBefore < 0.30 ? 0.30 : (localBefore < 0.64 ? 0.35 + state.combo * 0.06 : 0.26)) * zone.fracMult * pinchBoost;
+    const addFrac = (localBefore < 0.30 ? 0.34 : (localBefore < 0.64 ? 0.32 + state.combo * 0.035 : 0.26)) * zone.fracMult * pinchBoost;
     const addCrush = (localBefore < 0.5 ? 0.54 : 0.38) * zone.crushMult * pinchBoost;
     const addKnead = localBefore >= 0.62 ? 0.36 : 0.08;
     const crossedMud = localBefore < 0.66 && (localBefore + addFrac) >= 0.66;
 
-    if (isNearBody(px, py)) {
+    if (isNearBody(px, py) && (localBefore < .995 || beforeDmg.knead < .99)) {
       applyLocalCrush(px, py, crushRadius, addFrac, addCrush, addKnead, false);
     }
 
     // 在精确落点刻画蛋壳微裂纹（仅完好/半裂绿壳，绝不飞去别处）
-    if (localBefore < 0.78) {
+    if (localBefore < 0.72) {
       stampHairlineCrack(px, py, localBefore, state.combo, false);
     }
 
@@ -1113,9 +1181,7 @@
       (state.coverage >= COLLAPSE_COVERAGE && state.tapCount >= MIN_TAPS_TO_COLLAPSE) ||
       state.tapCount >= MAX_TAPS_FALLBACK;
 
-    const barPct = isFinal ? 100 : Math.min(96, Math.round((state.coverage / COLLAPSE_COVERAGE) * 100));
     els.tapCount.textContent = String(state.tapCount);
-    els.progressFill.style.width = `${barPct}%`;
     bumpProgressPill();
     if (localBefore < 0.72 || isFinal) flashMoodCrack();
 
@@ -1140,10 +1206,6 @@
     const haptic = audio.triggerHaptic(state.coverage, false, opts);
     audio.playStageTap(state.coverage, false, opts);
 
-    if (audio.isIOS && audio.hapticEnabled && !audio.canVibrate && !state.hapticHintShown) {
-      state.hapticHintShown = true;
-      showToast('iPhone 网页不支持马达震动，已开启屏震+音效补偿', 2800);
-    }
 
     triggerDirectionalShake(u, v, haptic.shakeAmp * 0.56, isFinal ? 0.28 : 0.11);
 
@@ -1165,6 +1227,7 @@
         }
       }
       d.held = false;
+      d.birth = performance.now();
       d.targetDepth = d.residual;
     };
 
@@ -1196,9 +1259,7 @@
     if (els.verdictBadge) els.verdictBadge.textContent = VERDICT_BADGES[tier];
     els.verdictCount.textContent = String(state.tapCount);
     els.verdictComment.textContent = pool[Math.floor(Math.random() * pool.length)];
-    els.verdictRecord.textContent = stats.rounds <= 1
-      ? `已捏完第 1 只草本仔`
-      : `已捏完 ${stats.rounds} 只 · 最少 ${stats.minTaps} 下 / 最多 ${stats.maxTaps} 下`;
+    els.verdictRecord.textContent = '已捏完 ' + stats.rounds + ' 只草本仔';
     els.verdictRecord.hidden = false;
     els.progressPill.hidden = true;
     els.verdictOverlay.hidden = false;
@@ -1216,7 +1277,7 @@
       update(dt, now);
       render(now);
     }
-    rafId = requestAnimationFrame(tick);
+    if (state.faceMix<1 || state.shakeTime>0 || (state.collapseActive && state.collapse<1) || dents.some(d=>d.held||d.depth>0.0005||d.targetDepth>0.0005||d.contact>0.001||d.snapFlash>0.002)) rafId=requestAnimationFrame(tick);
   }
 
   function ensureLoop() {
@@ -1228,10 +1289,10 @@
 
   function update(dt, now) {
     if (state.faceMix < 1) {
-      state.faceMix = Math.min(1, state.faceMix + dt / 0.14);
+      state.faceMix = Math.min(1, state.faceMix + dt / 0.085);
     }
     if (state.collapseActive && state.collapse < 1) {
-      state.collapse = Math.min(1, state.collapse + dt / 0.52);
+      state.collapse = reducedMotion ? 1 : clamp((now - state.collapseStart) / 520, 0.005, 1);
     }
     if (state.shakeTime > 0) {
       state.shakeTime = Math.max(0, state.shakeTime - dt);
@@ -1262,33 +1323,28 @@
       const age = (now - d.birth) / 1000;
       if (!d.held) {
         // 软泥手作袋缓慢 1.0–1.5s 柔和抚平！
-        const holdWait = d.isSoftZone ? 0.50 : 0.34;
-        if (age > holdWait) {
-          const fadeRate = d.isSoftZone ? 0.28 : 0.22;
-          d.residual = Math.max(0, d.residual - fadeRate * dt);
-          d.targetDepth = d.residual;
-        }
+        const linger = d.isSoftZone ? 1.36 : 0.88;
+        const f = clamp((age - 0.14) / (linger - 0.14), 0, 1);
+        d.targetDepth = d.residual * (1 - f*f*(3-2*f));
         d.contact = Math.max(0, d.contact - dt * (age > 0.16 ? 3.2 : 0.6));
       } else {
         d.contact = Math.min(0.96, d.contact + dt * 4.5);
         // 长按持续压扁外推（超过 180ms 每 115ms 缓慢塌平挤出，告别硬袋“摁不到底”！）
         const isPost = state.phase === 'done' || state.phase === 'settling';
-        if (state.phase === 'playing' && now >= d.lastHoldPulseAt) {
+        if (!d.outside && state.phase === 'playing' && now >= d.lastHoldPulseAt) {
           const px = d.x * W;
           const py = d.y * H;
           d.lastHoldPulseAt = now + 115;
           if (isNearBody(px, py)) {
             const local = sampleLocalDamageAt(px, py);
             const pan = clamp((d.x - 0.5) * 1.15, -0.65, 0.65);
-            applyLocalCrush(px, py, 80, 0.12, 0.22, 0.08, true);
+            if (local.knead<.985) applyLocalCrush(px, py, 80, 0.12, 0.22, 0.08, true);
             d.isSoftZone = local.frac >= 0.70;
             d.snapFlash = Math.max(d.snapFlash, d.isSoftZone ? 0.14 : 0.44);
             d.targetDepth = Math.min(1.08, d.targetDepth + 0.02);
             audio.playHoldCreep(local.frac, false, pan);
             audio.triggerMicroHaptic('drag');
 
-            const barPct = Math.min(96, Math.round((state.coverage / COLLAPSE_COVERAGE) * 100));
-            els.progressFill.style.width = `${barPct}%`;
             const nextExpr = getExprStageForProgress(state.coverage, state.tapCount);
             if (nextExpr !== state.faceCurrStage) {
               state.facePrevStage = state.faceCurrStage;
@@ -1302,7 +1358,7 @@
               audio.triggerHaptic(1, false, { isFinal: true });
             }
           }
-        } else if (isPost && now >= d.lastHoldPulseAt + 140) {
+        } else if (!d.outside && isPost && now >= d.lastHoldPulseAt + 140) {
           d.lastHoldPulseAt = now + 260;
           d.targetDepth = Math.min(1.12, d.targetDepth + 0.015);
           const pan = clamp((d.x - 0.5) * 1.15, -0.65, 0.65);
@@ -1327,7 +1383,11 @@
 
     if (webgl) {
       const { gl, uniforms } = webgl;
-      gl.viewport(0, 0, W, H);
+      const quality = Math.min(2,Math.max(1.55,window.devicePixelRatio||1));
+      const w = Math.min(W, Math.max(320,Math.round(els.canvas.clientWidth*quality/3)*3));
+      if (els.canvas.width!==w) {els.canvas.width=w;els.canvas.height=w*4/3;}
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      flushTextures();
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, textures[0]); // stage-00
@@ -1377,15 +1437,12 @@
       gl.uniform4fv(uniforms.dentData, dentDataArr);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else if (ctx2d) {
-      ctx2d.fillStyle = '#f8f8f8';
-      ctx2d.fillRect(0, 0, W, H);
-      const fallbackIdx = state.collapse > 0.5 ? 8 : (state.coverage > 0.45 ? 5 : 0);
-      ctx2d.drawImage(images[fallbackIdx], shX, shY, W, H);
+      renderFlat(shX,shY);
     }
   }
 
   function getUvFromEvent(ev) {
-    const rect = els.canvas.getBoundingClientRect();
+    const rect = els.canvas.parentElement.getBoundingClientRect();
     return {
       u: clamp((ev.clientX - rect.left) / rect.width, 0, 1),
       v: clamp((ev.clientY - rect.top) / rect.height, 0, 1),
@@ -1394,7 +1451,7 @@
 
   function bindEvents() {
     els.canvas.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== undefined && ev.button !== 0) return;
+      if ((ev.button !== undefined && ev.button !== 0) || activeDents.size >= MAX_DENTS) return;
       ev.preventDefault();
       try { els.canvas.setPointerCapture(ev.pointerId); } catch {}
       const { u, v } = getUvFromEvent(ev);
@@ -1408,7 +1465,11 @@
       const dent = activeDents.get(ev.pointerId);
       if (!dent) return;
       const { u, v } = getUvFromEvent(ev);
-      if (!isInsidePouchUv(u, v)) return;
+      if (!isInsidePouchUv(u, v)) {
+        dent.outside=true;
+        return;
+      }
+      dent.outside=false;
 
       dent.x = clamp(u, (POUCH.x1 + 56) / W, (POUCH.x2 - 56) / W);
       dent.y = clamp(v, (POUCH.y1 + 90) / H, (POUCH.y2 - 48) / H);
@@ -1419,6 +1480,7 @@
       const px = dent.x * W;
       const py = dent.y * H;
 
+      if (!isPost && !isNearBody(px,py)) return;
       if (moved >= 0.022 && now - dent.lastDragSoundAt >= 72) {
         const local = isPost ? { frac: 1 } : sampleLocalDamageAt(px, py);
         const pan = clamp((dent.x - 0.5) * 1.15, -0.65, 0.65);
@@ -1428,13 +1490,18 @@
         dent.lastDragU = dent.x;
         dent.lastDragV = dent.y;
         dent.isSoftZone = isPost || local.frac >= 0.72;
+        if(isPost && !reducedMotion){
+          // Leave a short, fading track rather than moving the only print.
+          const trail=dents.find(v=>!v.held && v.depth<.025);
+          if(trail)Object.assign(trail,{x:dent.lastPrintU??dent.x,y:dent.lastPrintV??dent.y,
+            depth:.34,radius:.121,targetDepth:.24,residual:.24,contact:0,vel:0,snapped:true,snapFlash:0,softnessAtBirth:1,isSoftZone:true,birth:now-160});
+          dent.lastPrintU=dent.x;dent.lastPrintV=dent.y;
+        }
         dent.snapFlash = Math.max(dent.snapFlash, dent.isSoftZone ? 0.12 : 0.52);
 
         // 拖动直接压扁/拉裂沿途绿壳！
         if (!isPost && isNearBody(px, py) && now - dent.lastDragStampAt >= 90) {
           applyLocalCrush(px, py, 64, 0.20, 0.24, 0.20, true);
-          const barPct = Math.min(96, Math.round((state.coverage / COLLAPSE_COVERAGE) * 100));
-          els.progressFill.style.width = `${barPct}%`;
           const nextExpr = getExprStageForProgress(state.coverage, state.tapCount);
           if (nextExpr !== state.faceCurrStage) {
             state.facePrevStage = state.faceCurrStage;
@@ -1458,16 +1525,28 @@
       }
     });
 
-    els.canvas.addEventListener('pointerup', (ev) => releasePointer(ev.pointerId, false));
+    els.canvas.addEventListener('pointerup', ev=>{
+      if(ev.isTrusted && activeDents.has(ev.pointerId)){
+        if(audio.enabled && audio.ctx?.state!=='running') audio.unlock();
+        if(ev.pointerType==='touch') audio.touchFeedback();
+      }
+      releasePointer(ev.pointerId,false);
+    });
     els.canvas.addEventListener('pointercancel', (ev) => releasePointer(ev.pointerId, true));
+    els.canvas.addEventListener('lostpointercapture',ev=>releasePointer(ev.pointerId,true));
     window.addEventListener('blur', () => releasePointer(null, true));
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) releasePointer(null, true);
+      if (document.hidden) {
+        releasePointer(null, true);
+        if(rafId!==null)cancelAnimationFrame(rafId);
+        rafId=null;
+      }
       else ensureLoop();
     });
 
     window.addEventListener('keydown', (ev) => {
       if (ev.code === 'Space' || ev.code === 'Enter') {
+        if (ev.repeat) return;
         if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
         ev.preventDefault();
         if (state.phase === 'done' && performance.now() >= state.verdictUnlockedAt) {
@@ -1477,7 +1556,8 @@
           const uncrushed = COVERAGE_CELLS.filter((c) => c.frac < 0.72);
           const pick = uncrushed.length
             ? uncrushed[Math.floor(Math.random() * uncrushed.length)]
-            : { x: 480 + rand(-120, 120), y: 640 + rand(-160, 160) };
+            : COVERAGE_CELLS[0];
+          if (!pick) return;
           pressAt(pick.x / W, pick.y / H, null);
         }
       }
@@ -1496,13 +1576,19 @@
 
     els.btnHaptic.addEventListener('click', () => {
       audio.hapticEnabled = !audio.hapticEnabled;
+      if(!audio.hapticEnabled){
+        state.shakeTime=0;
+        state.pulse?.cancel();
+        if(audio.canVibrate) try {navigator.vibrate(0)} catch {}
+      }
       els.btnHaptic.setAttribute('aria-pressed', String(audio.hapticEnabled));
       if (audio.hapticEnabled) {
         if (audio.canVibrate) {
           try { navigator.vibrate([12, 18, 10]); } catch {}
           showToast('已开启震动反馈', 1300);
         } else {
-          showToast('当前浏览器不支持马达震动，已开启屏震补偿', 2400);
+          audio.touchFeedback();
+          showToast(audio.canSwitch ? '已尝试系统轻触反馈，强度由系统决定' : reducedMotion ? '浏览器没有震动接口，已减少动态效果' : '当前浏览器使用轻微屏震', 2200);
         }
       } else {
         showToast('已关闭震动反馈', 1300);
@@ -1523,13 +1609,15 @@
 
   async function init() {
     bindEvents();
+    window.addEventListener("resize",ensureLoop);
     resetGame(false);
     try {
       const stageImgs = await Promise.all(STAGES.map((s) => loadImage(s.src)));
       stageImgs.forEach((img, i) => {
         images[i] = img;
-        if (webgl) textures[i] = createTexture(webgl.gl, img);
+        if (webgl && i!==2 && i!==4) textures[i] = createTexture(webgl.gl, img);
       });
+      buildHitMap(images[0]);
       state.ready = true;
       els.loadingMask.classList.add('is-hidden');
       setTimeout(() => { els.loadingMask.hidden = true; }, 280);
